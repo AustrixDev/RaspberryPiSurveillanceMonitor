@@ -1,51 +1,109 @@
 #!/usr/bin/env bash
-# Installation auf Raspberry Pi OS Desktop (Bookworm), als normaler Benutzer ausführen.
+# Richtet den Raspberry Pi als Überwachungsmonitor ein:
+#  - eigener Benutzer ohne sudo, ohne Passwort, ohne SSH-Zugang
+#  - eigene X11-Kiosk-Sitzung (kein Desktop, kein Terminal), Autologin per LightDM
+#  - Skripte und Konfiguration gehören root, der Kiosk-Benutzer kann sie nur lesen
+# Aufruf als Admin-Benutzer aus dem Repo heraus: sudo ./install.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CONF="$HOME/.config/surveillance-monitor.env"
-
-echo "==> Pakete installieren"
-sudo apt update
-sudo apt install -y mpv ffmpeg
-
-echo "==> Skript nach ~/.local/bin"
-install -D -m 755 bin/surveillance-monitor.sh "$HOME/.local/bin/surveillance-monitor"
-
-echo "==> Konfiguration"
-if [ ! -f "$CONF" ]; then
-  install -D -m 600 config/surveillance-monitor.env.example "$CONF"
-  echo "    $CONF angelegt – bitte NVR-Daten eintragen."
-else
-  echo "    $CONF existiert bereits, bleibt unverändert."
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Bitte mit sudo ausführen: sudo ./install.sh" >&2
+  exit 1
 fi
 
-echo "==> Autostart beim Desktop-Login"
-mkdir -p "$HOME/.config/autostart"
-cat > "$HOME/.config/autostart/surveillance-monitor.desktop" <<EOF
+KIOSK_USER="${KIOSK_USER:-kiosk}"
+CONF=/etc/surveillance-monitor.env
+LIGHTDM_CONF=/etc/lightdm/lightdm.conf
+SESSION_NAME=surveillance-kiosk
+
+if [ ! -f "$LIGHTDM_CONF" ]; then
+  echo "$LIGHTDM_CONF fehlt – benötigt wird Raspberry Pi OS mit Desktop (LightDM)." >&2
+  exit 1
+fi
+
+echo "==> Pakete installieren"
+apt-get update
+apt-get install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter
+
+if [ "$KIOSK_USER" = "${SUDO_USER:-}" ] || [ "$KIOSK_USER" = root ]; then
+  echo "Fehler: Der Kiosk-Benutzer muss ein anderer sein als der Admin-Benutzer." >&2
+  exit 1
+fi
+
+echo "==> Benutzer '$KIOSK_USER'"
+if ! id "$KIOSK_USER" >/dev/null 2>&1; then
+  adduser --disabled-password --gecos "Surveillance Monitor" "$KIOSK_USER"
+fi
+if id -nG "$KIOSK_USER" | tr ' ' '\n' | grep -qxE 'sudo|adm|admin|wheel'; then
+  echo "Fehler: '$KIOSK_USER' ist Mitglied einer Admin-Gruppe – bitte entfernen." >&2
+  exit 1
+fi
+passwd -l "$KIOSK_USER" >/dev/null        # keine Passwort-Anmeldung
+usermod -aG video,render "$KIOSK_USER"    # nur GPU/Video-Zugriff
+chmod 700 "/home/$KIOSK_USER"
+
+echo "==> Skripte nach /usr/local/bin (root-eigen, nicht änderbar für $KIOSK_USER)"
+install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/surveillance-monitor
+install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
+
+echo "==> Konfiguration $CONF"
+if [ ! -f "$CONF" ]; then
+  install -o root -g "$KIOSK_USER" -m 640 config/surveillance-monitor.env.example "$CONF"
+  echo "    angelegt – bitte NVR-Daten eintragen: sudo nano $CONF"
+else
+  chown root:"$KIOSK_USER" "$CONF"
+  chmod 640 "$CONF"
+  echo "    existiert bereits, Inhalt bleibt unverändert."
+fi
+
+echo "==> X11-Kiosk-Sitzung"
+cat > "/usr/share/xsessions/$SESSION_NAME.desktop" <<EOF
 [Desktop Entry]
+Name=Surveillance Kiosk
+Comment=Vier Kamera-Streams im 2x2-Raster
+Exec=/usr/local/bin/surveillance-session
 Type=Application
-Name=Surveillance Monitor
-Exec=$HOME/.local/bin/surveillance-monitor
-X-GNOME-Autostart-enabled=true
 EOF
 
-echo "==> Bildschirmschoner/Blanking deaktivieren"
-sudo raspi-config nonint do_blanking 1
-
-echo "==> Automatische Anmeldung am Desktop"
-sudo raspi-config nonint do_boot_behaviour B4
-
-if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-  echo
-  echo "Achtung: Der Desktop läuft unter Wayland. Dort können Fenster nicht"
-  echo "positioniert werden, das 2x2-Raster braucht X11."
-  read -r -p "Jetzt auf X11 umstellen? [J/n] " ans
-  if [[ ! "$ans" =~ ^[nN] ]]; then
-    sudo raspi-config nonint do_wayland W1
+echo "==> LightDM-Autologin für '$KIOSK_USER'"
+[ -f "$LIGHTDM_CONF.bak-surveillance" ] || cp "$LIGHTDM_CONF" "$LIGHTDM_CONF.bak-surveillance"
+set_seat_option() {
+  local key="$1" value="$2"
+  if grep -qE "^#?$key=" "$LIGHTDM_CONF"; then
+    sed -i -E "s|^#?$key=.*|$key=$value|" "$LIGHTDM_CONF"
+  else
+    sed -i "/^\[Seat:\*\]/a $key=$value" "$LIGHTDM_CONF"
   fi
+}
+set_seat_option autologin-user "$KIOSK_USER"
+set_seat_option autologin-session "$SESSION_NAME"
+set_seat_option autologin-user-timeout 0
+systemctl set-default graphical.target >/dev/null
+
+echo "==> SSH aktivieren, Zugang für '$KIOSK_USER' sperren"
+mkdir -p /etc/ssh/sshd_config.d
+echo "DenyUsers $KIOSK_USER" > /etc/ssh/sshd_config.d/50-surveillance-monitor.conf
+systemctl enable --now ssh >/dev/null
+systemctl reload ssh
+
+echo "==> HDMI-Ausgabe für den Fernseher"
+# video=HDMI-A-1:<Modus>D legt Auflösung/Bildrate fest und aktiviert den Ausgang auch,
+# wenn der Fernseher beim Booten aus ist (sonst bleibt das Bild schwarz).
+# HDMI_MODE=none überspringt diesen Schritt.
+HDMI_MODE="${HDMI_MODE:-1920x1080@60}"
+CMDLINE=/boot/firmware/cmdline.txt
+if [ "$HDMI_MODE" != "none" ] && [ -f "$CMDLINE" ]; then
+  [ -f "$CMDLINE.bak-surveillance" ] || cp "$CMDLINE" "$CMDLINE.bak-surveillance"
+  sed -i -E 's/ ?video=HDMI-A-1:[^ ]*//' "$CMDLINE"
+  sed -i -E "1s/\$/ video=HDMI-A-1:${HDMI_MODE}D/" "$CMDLINE"
+  echo "    $CMDLINE: video=HDMI-A-1:${HDMI_MODE}D (Original: $CMDLINE.bak-surveillance)"
 fi
 
 echo
-echo "Fertig. Konfiguration prüfen ($CONF), dann neu starten: sudo reboot"
-echo "Manueller Test: ~/.local/bin/surveillance-monitor   (Log: ~/.cache/surveillance-monitor.log)"
+echo "Fertig."
+echo "  1. NVR-Daten eintragen:   sudo nano $CONF"
+echo "  2. Neu starten:           sudo reboot"
+echo "Log: /home/$KIOSK_USER/.cache/surveillance-monitor.log  (lesen mit sudo)"
+echo "Der Admin-Benutzer meldet sich künftig nicht mehr automatisch am Desktop an;"
+echo "Verwaltung per SSH. Original-LightDM-Konfiguration: $LIGHTDM_CONF.bak-surveillance"

@@ -2,39 +2,241 @@
 
 Zeigt vier Kamera-Streams eines Reolink NVR (RLN8-410E) als 2x2-Raster auf einem 1080p-Fernseher an – mit einem Raspberry Pi 5 und Raspberry Pi OS Desktop.
 
-## Funktionsweise
-- Pro Kamera ein eigener `mpv`-Prozess als randloses Fenster auf einem Viertel des Bildschirms.
-- Fällt eine Kamera oder Verbindung aus, startet nur dieser Prozess neu (alle 5 s); die anderen Kacheln laufen weiter.
+- Pro Kamera ein eigener `mpv`-Prozess als randloses Fenster auf einem Viertel des Bildschirms. Fällt eine Kamera aus, startet nur dieser Prozess neu (alle 5 s); die anderen Kacheln laufen weiter.
 - Streams per RTSP über TCP, standardmäßig **Substreams** (der Pi 5 hat keinen H.264-Hardware-Decoder; Substreams kosten kaum CPU).
-- Start automatisch nach dem Desktop-Login, Log unter `~/.cache/surveillance-monitor.log`.
+- Die Anzeige läuft unter dem eingeschränkten Benutzer **`kiosk`** in einer eigenen X11-Sitzung ohne Desktop. Eingerichtet und verwaltet wird der Pi ausschließlich **per SSH über einen separaten Admin-Benutzer**.
 
-## Voraussetzungen
-- Raspberry Pi OS **Desktop** (Bookworm), Desktop-Sitzung unter **X11**. Unter Wayland lassen sich Fenster nicht positionieren; `install.sh` bietet die Umstellung an (entspricht `raspi-config` → Advanced Options → Wayland → X11).
-- Am NVR: RTSP aktiv (*Einstellungen → Netzwerk → Erweitert → Servereinstellungen*, Port 554) und am besten ein eigener Benutzer nur mit Live-Ansicht-Rechten.
+## Inhalt
+1. [Überblick: Benutzer und Rechte](#1-überblick-benutzer-und-rechte)
+2. [NVR vorbereiten](#2-nvr-vorbereiten)
+3. [Raspberry Pi OS installieren](#3-raspberry-pi-os-installieren)
+4. [Per SSH anmelden und System aktualisieren](#4-per-ssh-anmelden-und-system-aktualisieren)
+5. [Installation mit install.sh](#5-installation-mit-installsh)
+6. [Kamerazugang konfigurieren](#6-kamerazugang-konfigurieren)
+7. [Fernseher einrichten](#7-fernseher-einrichten)
+8. [Neustart und Prüfung](#8-neustart-und-prüfung)
+9. [Betrieb und Wartung](#9-betrieb-und-wartung)
+10. [Manuelle Einrichtung (was install.sh tut)](#10-manuelle-einrichtung-was-installsh-tut)
+11. [Rückgängig machen](#11-rückgängig-machen)
 
-## Installation
+---
+
+## 1. Überblick: Benutzer und Rechte
+
+| Benutzer | Zweck | Rechte |
+|---|---|---|
+| Admin (z. B. `admin`) | Einrichtung und Wartung per SSH | `sudo`, SSH-Anmeldung (am besten nur per Schlüssel) |
+| `kiosk` | zeigt die Kamerabilder am Fernseher | kein `sudo`, Passwort gesperrt, SSH verboten, nur Gruppen `video` und `render` |
+
+| Maßnahme | Wirkung |
+|---|---|
+| `kiosk` nicht in `sudo`/`adm`, Passwort gesperrt (`passwd -l`) | keine Admin-Rechte, keine Passwort-Anmeldung; nur Autologin am Bildschirm |
+| `DenyUsers kiosk` in sshd | keine SSH-Anmeldung als `kiosk` |
+| Eigene Kiosk-Sitzung ohne Desktop, Fenstermanager oder Terminal | wer Tastatur/Maus ansteckt, bekommt keine Shell |
+| Skripte in `/usr/local/bin` gehören root, Konfiguration `/etc/surveillance-monitor.env` ist `root:kiosk 640` | `kiosk` kann Programm und Konfiguration lesen, aber nicht ändern |
+| Home-Verzeichnis von `kiosk` mit `700` | andere Benutzer sehen keine Logs |
+| Am NVR eigener Benutzer nur mit Live-Ansicht | ausgelesene Zugangsdaten erlauben keine Änderungen am NVR |
+
+## 2. NVR vorbereiten
+
+In der Reolink-App, im Client oder in der Weboberfläche des RLN8-410E:
+
+1. **RTSP aktivieren:** *Einstellungen → Netzwerk → Erweitert → Servereinstellungen → RTSP* einschalten, Port `554`.
+2. **Eigenen Benutzer anlegen:** *Einstellungen → System → Benutzerverwaltung → Benutzer hinzufügen*, Typ **Gast/Benutzer** (nur Live-Ansicht). Ein Passwort aus Buchstaben und Ziffern vermeidet Probleme in der RTSP-URL.
+3. **Kanäle notieren:** Die Kameras an den PoE-Ports 1–4 sind die Kanäle `1 2 3 4`.
+4. **Feste IP für den NVR:** im Router eine DHCP-Reservierung anlegen oder am NVR eine statische IP setzen.
+
+## 3. Raspberry Pi OS installieren
+
+Mit dem **Raspberry Pi Imager** auf einem anderen Rechner:
+
+1. Gerät *Raspberry Pi 5*, Betriebssystem **Raspberry Pi OS (64-bit)** mit Desktop (nicht *Lite* – benötigt wird LightDM und Xorg).
+2. Unter *Einstellungen bearbeiten* (OS-Anpassung):
+   - Hostname, z. B. `cammonitor`
+   - **Admin-Benutzer** mit Namen und sicherem Passwort anlegen, z. B. `admin` – **nicht** `kiosk`
+   - WLAN (falls nicht per Kabel), Zeitzone `Europe/Berlin`, Tastatur `de`
+   - Reiter *Dienste*: **SSH aktivieren**, am besten *Nur Authentifizierung per Public Key* mit deinem SSH-Schlüssel
+3. Auf die SD-Karte/SSD schreiben, in den Pi stecken, den Pi per **HDMI 0** (die micro-HDMI-Buchse neben dem USB-C-Stromanschluss) mit dem Fernseher und per Netzwerkkabel mit dem Netz verbinden und einschalten.
+4. Im Router dem Pi eine feste IP zuweisen (DHCP-Reservierung).
+
+## 4. Per SSH anmelden und System aktualisieren
+
+Vom eigenen Rechner aus:
+
 ```bash
-git clone <repo-url> ~/RaspberryPiSurveillanceMonitor
-cd ~/RaspberryPiSurveillanceMonitor
-./install.sh
-nano ~/.config/surveillance-monitor.env   # NVR-IP, Benutzer, Passwort
+ssh admin@cammonitor.local          # oder ssh admin@<IP des Pi>
+sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y git
 sudo reboot
 ```
 
-`install.sh` installiert `mpv` und `ffmpeg`, kopiert das Skript nach `~/.local/bin/surveillance-monitor`, legt die Konfiguration und einen Autostart-Eintrag an, schaltet das Bildschirm-Blanking ab und aktiviert die automatische Desktop-Anmeldung.
+Alle weiteren Schritte laufen ebenfalls per SSH als Admin-Benutzer.
 
-## Konfiguration (`~/.config/surveillance-monitor.env`)
+## 5. Installation mit install.sh
+
+```bash
+ssh admin@cammonitor.local
+git clone <repo-url> ~/RaspberryPiSurveillanceMonitor
+cd ~/RaspberryPiSurveillanceMonitor
+sudo ./install.sh
+```
+
+Optionen (vor `./install.sh` angeben, z. B. `sudo HDMI_MODE=3840x2160@30 ./install.sh`):
+
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `NVR_HOST`, `NVR_USER`, `NVR_PASS` | – | Zugangsdaten des NVR |
-| `CHANNELS` | `1 2 3 4` | Kanäle (= PoE-Ports), Reihenfolge oben-links, oben-rechts, unten-links, unten-rechts |
-| `STREAM` | `sub` | `sub` oder `main` |
+| `KIOSK_USER` | `kiosk` | Name des eingeschränkten Benutzers |
+| `HDMI_MODE` | `1920x1080@60` | HDMI-Modus für den Fernseher, `none` = nicht ändern |
+
+`install.sh` ist idempotent und kann für Updates erneut ausgeführt werden; die Konfiguration bleibt erhalten. Die einzelnen Schritte stehen in [Abschnitt 10](#10-manuelle-einrichtung-was-installsh-tut).
+
+## 6. Kamerazugang konfigurieren
+
+```bash
+sudo nano /etc/surveillance-monitor.env
+```
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `NVR_HOST` | – | IP des NVR |
+| `NVR_USER`, `NVR_PASS` | – | NVR-Benutzer aus Schritt 2 (Werte in `'einfache Anführungszeichen'`) |
+| `CHANNELS` | `1 2 3 4` | Kanäle in der Reihenfolge oben-links, oben-rechts, unten-links, unten-rechts |
+| `STREAM` | `sub` | `sub` (empfohlen) oder `main` |
 | `CODEC` | `h264` | Präfix der Reolink-URL (`h264Preview_…` / `h265Preview_…`) |
-| `SCREEN_W`, `SCREEN_H` | `1920`, `1080` | Auflösung des Fernsehers |
+| `SCREEN_W`, `SCREEN_H` | `1920`, `1080` | muss zur Auflösung aus `HDMI_MODE` passen |
 
-Sonderzeichen im Passwort werden URL-kodiert; im Zweifel ein Passwort nur aus Buchstaben und Ziffern verwenden.
+Vorher die Streams vom Pi aus prüfen (Ausgabe z. B. `h264,640,360`):
 
-## Fehlersuche
-- Einzelnen Stream testen: `mpv --rtsp-transport=tcp rtsp://USER:PASS@NVR_IP:554/h264Preview_01_sub`
-- Codec/Auflösung prüfen: `ffprobe -rtsp_transport tcp -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 "rtsp://USER:PASS@NVR_IP:554/h264Preview_01_sub"`
-- Beenden: `pkill -f surveillance-monitor; pkill mpv`
+```bash
+for ch in 01 02 03 04; do
+  ffprobe -rtsp_transport tcp -v error -select_streams v:0 \
+    -show_entries stream=codec_name,width,height -of csv=p=0 \
+    "rtsp://USER:PASS@NVR_IP:554/h264Preview_${ch}_sub"
+done
+```
+
+Ausführlich zum Codec: Der Pfadname `h264Preview` ist bei Reolink nur ein Label; liefert er ein Bild, kann `CODEC=h264` bleiben.
+
+## 7. Fernseher einrichten
+
+**Am Pi** (erledigt `install.sh` über `HDMI_MODE`): In `/boot/firmware/cmdline.txt` wird `video=HDMI-A-1:1920x1080@60D` angehängt.
+- legt Auflösung und Bildrate fest, statt sie bei jedem Start auszuhandeln
+- das `D` aktiviert den HDMI-Ausgang auch, wenn der Fernseher beim Booten aus oder auf einem anderen Eingang ist – ohne das bleibt das Bild später oft schwarz
+- `HDMI-A-1` ist die Buchse **HDMI 0**; bei Nutzung der anderen Buchse `HDMI-A-2` eintragen
+
+Bei einem 4K-Fernseher lieber trotzdem `1920x1080@60` ausgeben – der Fernseher skaliert, die Kacheln bleiben gleich scharf (Substreams haben ohnehin nur 640x360), und der Pi hat weniger Last.
+
+**Am Fernseher:**
+1. **Bildformat** auf *Original*, *Just Scan*, *Bildschirmanpassung* oder *1:1 Pixel* stellen (je nach Hersteller), damit die Ränder nicht abgeschnitten werden (Overscan).
+2. **Bildmodus** auf *PC* oder *Spiel* stellen bzw. den HDMI-Eingang als *PC* benennen – weniger Nachbearbeitung, schärfere Schrift.
+3. **Automatische Abschaltung** bei fehlendem Signal/Inaktivität (Eco/Energiesparen) deaktivieren, falls der Fernseher dauerhaft laufen soll.
+4. Optional **HDMI-CEC** (*Anynet+*, *Bravia Sync*, *SimpLink* …) aktivieren, wenn der Fernseher beim Pi-Start auf den richtigen Eingang wechseln soll.
+
+Bildschirmschoner und Energiesparen des Pi schaltet die Kiosk-Sitzung selbst ab (`xset s off -dpms`), der Mauszeiger wird ausgeblendet.
+
+## 8. Neustart und Prüfung
+
+```bash
+sudo reboot
+```
+
+Nach etwa einer Minute erscheinen die vier Kamerabilder. Prüfen per SSH:
+
+```bash
+ps -u kiosk -o pid,cmd | grep -E 'mpv|surveillance'          # 4 mpv-Prozesse
+sudo tail -n 50 /home/kiosk/.cache/surveillance-monitor.log   # Verbindungsmeldungen
+id kiosk                                                      # nur Gruppen kiosk, video, render
+sudo -l -U kiosk                                              # "nicht berechtigt, sudo auszuführen"
+ssh kiosk@localhost                                           # muss abgelehnt werden
+```
+
+Häufige Probleme:
+
+| Symptom | Ursache / Lösung |
+|---|---|
+| Schwarzer Bildschirm, kein Mauszeiger | `systemctl status lightdm`, `sudo grep -E 'autologin' /etc/lightdm/lightdm.conf` |
+| Schwarzer Bildschirm, Log meldet Fehler | Zugangsdaten/IP in `/etc/surveillance-monitor.env`, RTSP am NVR aktiv? |
+| Eine Kachel bleibt schwarz | Kamera/Kanal prüfen; das Log zeigt die Neuverbindungsversuche |
+| Bild abgeschnitten | Overscan am Fernseher abschalten (Schritt 7) |
+| Raster passt nicht zum Bildschirm | `SCREEN_W`/`SCREEN_H` und `HDMI_MODE` angleichen |
+| Kein Bild, wenn TV später eingeschaltet wird | `D` im `video=`-Eintrag in `/boot/firmware/cmdline.txt` prüfen |
+
+## 9. Betrieb und Wartung
+
+Alles per SSH als Admin-Benutzer:
+
+| Aufgabe | Befehl |
+|---|---|
+| Konfiguration ändern | `sudo nano /etc/surveillance-monitor.env`, danach `sudo systemctl restart lightdm` |
+| Streams neu verbinden | `sudo pkill -u kiosk mpv` (Neuverbindung nach 5 s) |
+| Log ansehen | `sudo tail -f /home/kiosk/.cache/surveillance-monitor.log` |
+| Projekt aktualisieren | `cd ~/RaspberryPiSurveillanceMonitor && git pull && sudo ./install.sh` |
+| System aktualisieren | `sudo apt update && sudo apt full-upgrade -y && sudo reboot` |
+| Anzeige kurz anhalten | `sudo systemctl stop lightdm` (starten mit `start`) |
+
+Das Log wächst langsam (nur Verbindungsereignisse); bei Bedarf mit `sudo truncate -s 0 /home/kiosk/.cache/surveillance-monitor.log` leeren.
+
+## 10. Manuelle Einrichtung (was install.sh tut)
+
+Zum Nachvollziehen oder für eine Einrichtung ohne Skript – alle Befehle als Admin-Benutzer per SSH im Repo-Verzeichnis:
+
+```bash
+# 1. Pakete
+sudo apt update
+sudo apt install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter
+
+# 2. Kiosk-Benutzer: ohne Passwort, gesperrt, nur GPU-Gruppen, privates Home
+sudo adduser --disabled-password --gecos "Surveillance Monitor" kiosk
+sudo passwd -l kiosk
+sudo usermod -aG video,render kiosk
+sudo chmod 700 /home/kiosk
+id kiosk        # darf weder sudo noch adm enthalten
+
+# 3. Skripte (gehören root, kiosk darf sie nur ausführen)
+sudo install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/surveillance-monitor
+sudo install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
+
+# 4. Konfiguration (root:kiosk 640 – lesbar für kiosk, nicht änderbar)
+sudo install -o root -g kiosk -m 640 config/surveillance-monitor.env.example /etc/surveillance-monitor.env
+
+# 5. X11-Kiosk-Sitzung
+sudo tee /usr/share/xsessions/surveillance-kiosk.desktop >/dev/null <<'EOF'
+[Desktop Entry]
+Name=Surveillance Kiosk
+Comment=Vier Kamera-Streams im 2x2-Raster
+Exec=/usr/local/bin/surveillance-session
+Type=Application
+EOF
+
+# 6. Autologin: in /etc/lightdm/lightdm.conf im Abschnitt [Seat:*] setzen
+sudo cp /etc/lightdm/lightdm.conf /etc/lightdm/lightdm.conf.bak-surveillance
+sudo nano /etc/lightdm/lightdm.conf
+#   autologin-user=kiosk
+#   autologin-session=surveillance-kiosk
+#   autologin-user-timeout=0
+sudo systemctl set-default graphical.target
+
+# 7. SSH aktiv lassen, aber kiosk aussperren
+echo "DenyUsers kiosk" | sudo tee /etc/ssh/sshd_config.d/50-surveillance-monitor.conf
+sudo systemctl enable --now ssh
+sudo systemctl reload ssh
+
+# 8. HDMI-Modus: an die (einzige) Zeile von cmdline.txt anhängen
+sudo cp /boot/firmware/cmdline.txt /boot/firmware/cmdline.txt.bak-surveillance
+sudo sed -i '1s/$/ video=HDMI-A-1:1920x1080@60D/' /boot/firmware/cmdline.txt
+
+sudo reboot
+```
+
+Empfohlen zusätzlich (nicht Teil von `install.sh`): SSH nur per Schlüssel erlauben – erst prüfen, dass die Schlüssel-Anmeldung funktioniert, dann in `/etc/ssh/sshd_config.d/50-surveillance-monitor.conf` die Zeile `PasswordAuthentication no` ergänzen und `sudo systemctl reload ssh`.
+
+## 11. Rückgängig machen
+
+```bash
+sudo cp /etc/lightdm/lightdm.conf.bak-surveillance /etc/lightdm/lightdm.conf
+sudo cp /boot/firmware/cmdline.txt.bak-surveillance /boot/firmware/cmdline.txt
+sudo rm /usr/share/xsessions/surveillance-kiosk.desktop /etc/ssh/sshd_config.d/50-surveillance-monitor.conf
+sudo rm /usr/local/bin/surveillance-monitor /usr/local/bin/surveillance-session /etc/surveillance-monitor.env
+sudo deluser --remove-home kiosk
+sudo reboot
+```

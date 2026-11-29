@@ -4,7 +4,7 @@
 # Kamera aus, bleibt nur ihre Kachel schwarz, die anderen laufen weiter.
 set -uo pipefail
 
-CONFIG="${MONITOR_CONFIG:-$HOME/.config/surveillance-monitor.env}"
+CONFIG="${MONITOR_CONFIG:-/etc/surveillance-monitor.env}"
 if [ -f "$CONFIG" ]; then
   # shellcheck disable=SC1090
   . "$CONFIG"
@@ -62,7 +62,7 @@ run_camera() {
     mpv --no-config \
         --title="Kamera $ch" \
         --geometry="${TILE_W}x${TILE_H}+${x}+${y}" \
-        --no-border --ontop --keepaspect-window=no \
+        --no-border --keepaspect-window=no \
         --no-osc --osd-level=0 --no-input-default-bindings --cursor-autohide=always \
         --no-audio --profile=low-latency --cache=no --framedrop=vo \
         --hwdec=auto-safe \

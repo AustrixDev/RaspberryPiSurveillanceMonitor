@@ -105,6 +105,7 @@ sudo nano /etc/surveillance-monitor.env
 | `CODEC` | `h264` | Präfix der Reolink-URL (`h264Preview_…` / `h265Preview_…`) |
 | `ASPECT` | `stretch` | Bilder mit anderem Seitenverhältnis (z. B. 4:3): `stretch` auf Kachel ziehen, `fill` beschneiden, `fit` mit schwarzen Rändern |
 | `HWDEC` | `no` | Hardware-Dekodierung: `no` für H.264 (Pi 5 hat dafür keinen Decoder), `drm` für H.265-Hauptstreams |
+| `DEBUG` | `0` | `1` = Debug-Overlay (siehe [Debug-Modus](#debug-modus)); einfacher per `sudo surveillance-debug on` / `off` |
 | `SCREEN_W`, `SCREEN_H`, `SCREEN_RATE` | `1920`, `1080`, `60` | Ausgabemodus; die Kiosk-Sitzung setzt ihn beim Start per `xrandr` (Xorg würde sonst z. B. 4K@30 wählen) |
 
 ### Verfügbare Streams auslesen
@@ -187,11 +188,40 @@ Alles per SSH als Admin-Benutzer:
 | Streams neu verbinden | `sudo pkill -u kiosk mpv` (Neuverbindung nach 5 s) |
 | Log ansehen | `sudo tail -f /home/kiosk/.cache/surveillance-monitor.log` |
 | Streams/Codecs/Auflösungen auslesen | `sudo surveillance-probe` |
+| Debug-Overlay ein/aus | `sudo surveillance-debug on` / `off` |
 | Projekt aktualisieren | `cd ~/RaspberryPiSurveillanceMonitor && git pull && sudo ./install.sh` |
 | System aktualisieren | `sudo apt update && sudo apt full-upgrade -y && sudo reboot` |
 | Anzeige kurz anhalten | `sudo systemctl stop lightdm` (starten mit `start`) |
 
 Das Log wächst langsam (nur Verbindungsereignisse); bei Bedarf mit `sudo truncate -s 0 /home/kiosk/.cache/surveillance-monitor.log` leeren.
+
+### Debug-Modus
+
+```bash
+sudo surveillance-debug on       # Overlay einschalten (Anzeige startet nach ~10 s neu)
+sudo surveillance-debug off      # ausschalten
+sudo surveillance-debug status
+```
+
+Im Debug-Modus zeigt jede Kachel oben links, jede Sekunde aktualisiert:
+
+| Zeile | Inhalt |
+|---|---|
+| `Kanal 1 · Verbindung 3` | Kanal und wievielte Verbindung seit Start (steigt bei Abbrüchen) |
+| `FPS 14.9 / Quelle 15` | tatsächlich angezeigte FPS / vom Stream gemeldete FPS |
+| `h264  640x480  512 kbit/s` | Codec, Auflösung, aktuelle Bitrate des Streams |
+| `Drops VO 0 / Dec 0  HW no` | verworfene Frames bei Ausgabe/Dekodierung, aktive Hardware-Dekodierung |
+
+Die erste Kachel (oben links) zeigt zusätzlich den Zustand des Pi:
+
+| Zeile | Inhalt |
+|---|---|
+| `CPU 23%  Load 0.8 0.7 0.6` | CPU-Auslastung gesamt, Load-Average |
+| `Temp 52.1 °C  RAM 610/8063 MB` | SoC-Temperatur, belegter/gesamter Arbeitsspeicher |
+| `Netz ↓ 2.1 ↑ 0.05 Mbit/s` | Netzwerkdurchsatz aller Schnittstellen |
+| `Strom/Takt: ok` | aus `vcgencmd get_throttled`: rot `UNTERSPANNUNG`, `GEDROSSELT`, `TEMP-LIMIT`, wenn akut |
+
+Woran man Probleme erkennt: angezeigte FPS deutlich unter Quell-FPS oder steigende Drops → Pi überlastet (Substreams nutzen); steigende Verbindungsnummer → Stream bricht ab (Netz/NVR); `UNTERSPANNUNG` → Netzteil zu schwach (offizielles 27-W-Netzteil verwenden). Im Debug-Modus schreibt mpv außerdem Warnungen ins Log. Das Overlay ist auch per VNC sichtbar.
 
 ### Fernansicht per VNC
 
@@ -216,7 +246,7 @@ Zum Nachvollziehen oder für eine Einrichtung ohne Skript – alle Befehle als A
 ```bash
 # 1. Pakete
 sudo apt update
-sudo apt install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc
+sudo apt install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc fonts-dejavu-core
 
 # 2. Kiosk-Benutzer: ohne Passwort, gesperrt, nur GPU-Gruppen, privates Home
 sudo adduser --disabled-password --gecos "Surveillance Monitor" kiosk
@@ -230,6 +260,8 @@ sudo install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/s
 sudo install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
 sudo install -o root -g root -m 755 bin/surveillance-vnc.sh /usr/local/bin/surveillance-vnc
 sudo install -o root -g root -m 755 bin/surveillance-probe.sh /usr/local/bin/surveillance-probe
+sudo install -o root -g root -m 755 bin/surveillance-debug.sh /usr/local/bin/surveillance-debug
+sudo install -D -o root -g root -m 644 share/debug-overlay.lua /usr/local/share/surveillance-monitor/debug-overlay.lua
 
 # 4. Konfiguration (root:kiosk 640 – lesbar für kiosk, nicht änderbar)
 sudo install -o root -g kiosk -m 640 config/surveillance-monitor.env.example /etc/surveillance-monitor.env
@@ -284,7 +316,8 @@ Empfohlen zusätzlich (nicht Teil von `install.sh`): SSH nur per Schlüssel erla
 sudo cp /etc/lightdm/lightdm.conf.bak-surveillance /etc/lightdm/lightdm.conf
 sudo cp /boot/firmware/cmdline.txt.bak-surveillance /boot/firmware/cmdline.txt
 sudo rm /usr/share/xsessions/surveillance-kiosk.desktop /etc/ssh/sshd_config.d/50-surveillance-monitor.conf /etc/X11/xorg.conf.d/10-surveillance-monitor.conf
-sudo rm /usr/local/bin/surveillance-monitor /usr/local/bin/surveillance-session /usr/local/bin/surveillance-vnc /usr/local/bin/surveillance-probe /etc/surveillance-monitor.env
+sudo rm /usr/local/bin/surveillance-monitor /usr/local/bin/surveillance-session /usr/local/bin/surveillance-vnc /usr/local/bin/surveillance-probe /usr/local/bin/surveillance-debug /etc/surveillance-monitor.env
+sudo rm -r /usr/local/share/surveillance-monitor
 sudo deluser --remove-home kiosk
 sudo reboot
 ```

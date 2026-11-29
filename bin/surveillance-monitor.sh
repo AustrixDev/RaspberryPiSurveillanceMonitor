@@ -49,6 +49,18 @@ case "$ASPECT" in
   *) log "WARNUNG: unbekanntes ASPECT='$ASPECT', verwende stretch"; ASPECT_OPTS=(--keepaspect=no) ;;
 esac
 
+# Debug-Modus: Overlay mit FPS/Bitrate je Kachel und Pi-Auslastung, ausführlicheres Log.
+DEBUG="${DEBUG:-0}"
+DEBUG_SCRIPT="${DEBUG_SCRIPT:-/usr/local/share/surveillance-monitor/debug-overlay.lua}"
+MSG_LEVEL="all=error"
+if [ "$DEBUG" = 1 ]; then
+  MSG_LEVEL="all=warn"
+  if [ ! -r "$DEBUG_SCRIPT" ]; then
+    log "WARNUNG: $DEBUG_SCRIPT fehlt, Debug-Overlay deaktiviert"
+    DEBUG=0
+  fi
+fi
+
 read -r -a CH <<< "$CHANNELS"
 if [ "${#CH[@]}" -ne 4 ]; then
   log "FEHLER: CHANNELS braucht genau 4 Kanäle (ist: '$CHANNELS')"
@@ -75,9 +87,17 @@ TILE_W=$((SCREEN_W / 2))
 TILE_H=$((SCREEN_H / 2))
 
 run_camera() {
-  local ch="$1" x="$2" y="$3"
+  local ch="$1" x="$2" y="$3" show_system="$4" attempt=0 rc
+  local -a debug_opts=()
   while true; do
-    log "Kanal $ch: verbinde"
+    attempt=$((attempt + 1))
+    log "Kanal $ch: verbinde (Versuch $attempt)"
+    if [ "$DEBUG" = 1 ]; then
+      debug_opts=(
+        --script="$DEBUG_SCRIPT"
+        --script-opts="debugoverlay-system=$show_system,debugoverlay-label=Kanal $ch · Verbindung $attempt"
+      )
+    fi
     mpv --no-config \
         --title="Kamera $ch" \
         --geometry="${TILE_W}x${TILE_H}+${x}+${y}" \
@@ -87,9 +107,11 @@ run_camera() {
         --hwdec="$HWDEC" \
         --demuxer-lavf-o=rtsp_transport=tcp \
         --network-timeout=10 \
-        --msg-level=all=error \
+        --msg-level="$MSG_LEVEL" \
+        "${debug_opts[@]}" \
         "$(url "$ch")"
-    log "Kanal $ch: mpv beendet (Code $?), neuer Versuch in ${RETRY_DELAY}s"
+    rc=$?
+    log "Kanal $ch: mpv beendet (Code $rc), neuer Versuch in ${RETRY_DELAY}s"
     sleep "$RETRY_DELAY"
   done
 }
@@ -97,9 +119,10 @@ run_camera() {
 # Beim Beenden alle Kamera-Prozesse mitnehmen.
 trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT
 
-log "Start: $NVR_HOST, Kanäle ${CH[*]}, Stream $STREAM, ${SCREEN_W}x${SCREEN_H}"
-run_camera "${CH[0]}" 0        0        &
-run_camera "${CH[1]}" "$TILE_W" 0        &
-run_camera "${CH[2]}" 0        "$TILE_H" &
-run_camera "${CH[3]}" "$TILE_W" "$TILE_H" &
+log "Start: $NVR_HOST, Kanäle ${CH[*]}, Stream $STREAM, ${SCREEN_W}x${SCREEN_H}, Debug $DEBUG"
+# Systemwerte (CPU, Temperatur, Netz) nur auf der ersten Kachel anzeigen.
+run_camera "${CH[0]}" 0         0         yes &
+run_camera "${CH[1]}" "$TILE_W" 0         no  &
+run_camera "${CH[2]}" 0         "$TILE_H" no  &
+run_camera "${CH[3]}" "$TILE_W" "$TILE_H" no  &
 wait

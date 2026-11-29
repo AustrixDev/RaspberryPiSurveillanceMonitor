@@ -1,0 +1,157 @@
+-- Debug-Overlay für surveillance-monitor (mpv-Lua-Skript).
+-- Zeigt pro Kachel Stream-Werte (FPS, Bitrate, Auflösung, Codec, Drops) und – auf der
+-- Kachel mit system=yes – Pi-Auslastung (CPU, Temperatur, RAM, Netzwerk, Drosselung).
+-- Aktiviert über DEBUG=1 in /etc/surveillance-monitor.env.
+
+local mp = require "mp"
+local options = require "mp.options"
+
+local opts = { system = false, label = "", interval = 1 }
+options.read_options(opts, "debugoverlay")
+
+local ov = mp.create_osd_overlay("ass-events")
+ov.res_x, ov.res_y = 960, 540
+
+local function read_file(path)
+  local f = io.open(path, "r")
+  if not f then return nil end
+  local s = f:read("*a")
+  f:close()
+  return s
+end
+
+local function fmt(v, pattern)
+  if v == nil then return "–" end
+  return string.format(pattern, v)
+end
+
+-- CPU-Auslastung aus /proc/stat (Differenz zum letzten Aufruf)
+local prev_cpu
+local function cpu_percent()
+  local s = read_file("/proc/stat")
+  if not s then return nil end
+  local line = s:match("^cpu%s+([^\n]+)")
+  local vals, total = {}, 0
+  for n in line:gmatch("%d+") do
+    vals[#vals + 1] = tonumber(n)
+    if #vals <= 8 then total = total + tonumber(n) end
+  end
+  local idle = vals[4] + (vals[5] or 0)
+  local pct
+  if prev_cpu and total > prev_cpu.total then
+    pct = 100 * (1 - (idle - prev_cpu.idle) / (total - prev_cpu.total))
+  end
+  prev_cpu = { total = total, idle = idle }
+  return pct
+end
+
+-- Netzwerkdurchsatz aller Schnittstellen außer lo, in Mbit/s
+local prev_net
+local function net_mbit()
+  local s = read_file("/proc/net/dev")
+  if not s then return nil end
+  local rx, tx = 0, 0
+  for iface, r, t in s:gmatch("\n%s*([%w%.%-_]+):%s*(%d+)%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+(%d+)") do
+    if iface ~= "lo" then
+      rx, tx = rx + tonumber(r), tx + tonumber(t)
+    end
+  end
+  local now = mp.get_time()
+  local down, up
+  if prev_net and now > prev_net.t then
+    local dt = now - prev_net.t
+    down = (rx - prev_net.rx) * 8 / dt / 1e6
+    up = (tx - prev_net.tx) * 8 / dt / 1e6
+  end
+  prev_net = { rx = rx, tx = tx, t = now }
+  return down, up
+end
+
+local function mem()
+  local s = read_file("/proc/meminfo")
+  if not s then return nil end
+  local total = tonumber(s:match("MemTotal:%s+(%d+)"))
+  local avail = tonumber(s:match("MemAvailable:%s+(%d+)"))
+  if not total or not avail then return nil end
+  return (total - avail) / 1024, total / 1024
+end
+
+local function temp()
+  local s = read_file("/sys/class/thermal/thermal_zone0/temp")
+  return s and tonumber(s) / 1000 or nil
+end
+
+-- vcgencmd get_throttled: Unterspannung/Drosselung (alle 5 s, Aufruf ist teurer)
+local throttled, throttle_tick = nil, 0
+local function throttle_state()
+  throttle_tick = throttle_tick - 1
+  if throttle_tick > 0 then return throttled end
+  throttle_tick = 5
+  local p = io.popen("vcgencmd get_throttled 2>/dev/null")
+  if not p then return throttled end
+  local out = p:read("*a") or ""
+  p:close()
+  local hex = out:match("0x(%x+)")
+  if not hex then throttled = nil; return nil end
+  local v = tonumber(hex, 16)
+  local now = {}
+  if v % 2 == 1 then now[#now + 1] = "UNTERSPANNUNG" end
+  if math.floor(v / 4) % 2 == 1 then now[#now + 1] = "GEDROSSELT" end
+  if math.floor(v / 8) % 2 == 1 then now[#now + 1] = "TEMP-LIMIT" end
+  local past = math.floor(v / 65536) > 0
+  if #now > 0 then
+    throttled = "{\\c&H4040FF&}" .. table.concat(now, " ") .. "{\\c&HFFFFFF&}"
+  elseif past then
+    throttled = "ok (seit Boot schon gedrosselt)"
+  else
+    throttled = "ok"
+  end
+  return throttled
+end
+
+local function stream_lines()
+  local codec = mp.get_property("current-tracks/video/codec") or "–"
+  local w = mp.get_property_number("width")
+  local h = mp.get_property_number("height")
+  local lines = {
+    string.format("%s", opts.label),
+    string.format("FPS %s / Quelle %s",
+      fmt(mp.get_property_number("estimated-vf-fps"), "%.1f"),
+      fmt(mp.get_property_number("container-fps"), "%.0f")),
+    string.format("%s  %s  %s kbit/s",
+      codec, (w and h) and (w .. "x" .. h) or "–",
+      fmt((mp.get_property_number("video-bitrate") or 0) / 1000, "%.0f")),
+    string.format("Drops VO %s / Dec %s  HW %s",
+      fmt(mp.get_property_number("frame-drop-count"), "%d"),
+      fmt(mp.get_property_number("decoder-frame-drop-count"), "%d"),
+      mp.get_property("hwdec-current") or "no"),
+  }
+  return lines
+end
+
+local function system_lines()
+  local cpu = cpu_percent()
+  local down, up = net_mbit()
+  local used, total = mem()
+  local load = (read_file("/proc/loadavg") or ""):match("^(%S+ %S+ %S+)") or "–"
+  return {
+    "",
+    string.format("CPU %s%%  Load %s", fmt(cpu, "%.0f"), load),
+    string.format("Temp %s °C  RAM %s/%s MB", fmt(temp(), "%.1f"), fmt(used, "%.0f"), fmt(total, "%.0f")),
+    string.format("Netz ↓ %s ↑ %s Mbit/s", fmt(down, "%.1f"), fmt(up, "%.2f")),
+    string.format("Strom/Takt: %s", throttle_state() or "–"),
+  }
+end
+
+local function update()
+  local lines = stream_lines()
+  if opts.system then
+    for _, l in ipairs(system_lines()) do lines[#lines + 1] = l end
+  end
+  ov.data = "{\\an7\\fnDejaVu Sans Mono\\fs16\\bord2\\shad0\\1c&HFFFFFF&\\3c&H000000&}"
+    .. table.concat(lines, "\\N")
+  ov:update()
+end
+
+mp.add_periodic_timer(opts.interval, update)
+update()

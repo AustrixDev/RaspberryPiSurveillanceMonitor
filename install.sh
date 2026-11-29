@@ -24,7 +24,7 @@ fi
 
 echo "==> Pakete installieren"
 apt-get update
-apt-get install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc
+apt-get install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc fonts-dejavu-core
 
 if [ "$KIOSK_USER" = "${SUDO_USER:-}" ] || [ "$KIOSK_USER" = root ]; then
   echo "Fehler: Der Kiosk-Benutzer muss ein anderer sein als der Admin-Benutzer." >&2
@@ -48,6 +48,8 @@ install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/survei
 install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
 install -o root -g root -m 755 bin/surveillance-vnc.sh /usr/local/bin/surveillance-vnc
 install -o root -g root -m 755 bin/surveillance-probe.sh /usr/local/bin/surveillance-probe
+install -o root -g root -m 755 bin/surveillance-debug.sh /usr/local/bin/surveillance-debug
+install -D -o root -g root -m 644 share/debug-overlay.lua /usr/local/share/surveillance-monitor/debug-overlay.lua
 
 echo "==> Konfiguration $CONF"
 if [ ! -f "$CONF" ]; then

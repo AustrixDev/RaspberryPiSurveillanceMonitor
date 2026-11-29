@@ -60,7 +60,8 @@ probe() {
 
 echo "NVR $NVR_HOST:$NVR_PORT – Kanäle ${CHANNEL_LIST[*]} (Timeout ${PROBE_TIMEOUT}s pro Stream)"
 echo
-printf '%-6s %-6s %-22s %-6s %-12s %-5s %s\n' Kanal Stream Pfad Codec Auflösung FPS Profil
+# %-13s: "Auflösung" enthält ein 2-Byte-Zeichen, printf zählt Bytes
+printf '%-6s %-6s %-22s %-6s %-13s %-5s %s\n' Kanal Stream Pfad Codec Auflösung FPS Profil
 printf '%-6s %-6s %-22s %-6s %-12s %-5s %s\n' ----- ------ ---------------------- ------ ------------ ----- ------
 
 for ch in "${CHANNEL_LIST[@]}"; do

@@ -109,15 +109,32 @@ local function throttle_state()
   return throttled
 end
 
+-- Angezeigte FPS selbst messen: estimated-vf-fps/container-fps sind bei RTSP mit
+-- low-latency-Profil oft leer. time-pos ändert sich mit jedem angezeigten Frame.
+local frames, prev_frames_t, measured_fps = 0, nil, nil
+mp.observe_property("time-pos", "number", function(_, v)
+  if v then frames = frames + 1 end
+end)
+local function displayed_fps()
+  local now = mp.get_time()
+  if prev_frames_t and now > prev_frames_t then
+    measured_fps = frames / (now - prev_frames_t)
+  end
+  frames, prev_frames_t = 0, now
+  return measured_fps
+end
+
 local function stream_lines()
   local codec = mp.get_property("current-tracks/video/codec") or "–"
   local w = mp.get_property_number("width")
   local h = mp.get_property_number("height")
+  local measured = displayed_fps()
+  local fps = mp.get_property_number("estimated-vf-fps") or measured
+  local src = mp.get_property_number("container-fps")
   local lines = {
     string.format("%s", opts.label),
-    string.format("FPS %s / Quelle %s",
-      fmt(mp.get_property_number("estimated-vf-fps"), "%.1f"),
-      fmt(mp.get_property_number("container-fps"), "%.0f")),
+    src and string.format("FPS %s / Quelle %s", fmt(fps, "%.1f"), fmt(src, "%.0f"))
+        or string.format("FPS %s", fmt(fps, "%.1f")),
     string.format("%s  %s  %s kbit/s",
       codec, (w and h) and (w .. "x" .. h) or "–",
       fmt((mp.get_property_number("video-bitrate") or 0) / 1000, "%.0f")),

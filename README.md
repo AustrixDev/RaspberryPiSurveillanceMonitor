@@ -208,7 +208,7 @@ Im Debug-Modus zeigt jede Kachel oben links, jede Sekunde aktualisiert:
 | Zeile | Inhalt |
 |---|---|
 | `Kanal 1 · Verbindung 3` | Kanal und wievielte Verbindung seit Start (steigt bei Abbrüchen) |
-| `FPS 14.9 / Quelle 15` | tatsächlich angezeigte FPS / vom Stream gemeldete FPS |
+| `FPS 14.9 / Quelle 15` | tatsächlich angezeigte FPS (selbst gemessen) / vom Stream gemeldete FPS – „Quelle“ fehlt, wenn der Stream keine meldet |
 | `h264  640x480  512 kbit/s` | Codec, Auflösung, aktuelle Bitrate des Streams |
 | `Drops VO 0 / Dec 0  HW no` | verworfene Frames bei Ausgabe/Dekodierung, aktive Hardware-Dekodierung |
 
@@ -218,7 +218,7 @@ Die erste Kachel (oben links) zeigt zusätzlich den Zustand des Pi:
 |---|---|
 | `CPU 23%  Load 0.8 0.7 0.6` | CPU-Auslastung gesamt, Load-Average |
 | `Temp 52.1 °C  RAM 610/8063 MB` | SoC-Temperatur, belegter/gesamter Arbeitsspeicher |
-| `Netz ↓ 2.1 ↑ 0.05 Mbit/s` | Netzwerkdurchsatz aller Schnittstellen |
+| `Netz ↓ 2.1 ↑ 0.05 Mbit/s` | Netzwerkdurchsatz aller Schnittstellen (↑ enthält auch eine laufende VNC-Verbindung) |
 | `Strom/Takt: ok` | aus `vcgencmd get_throttled`: rot `UNTERSPANNUNG`, `GEDROSSELT`, `TEMP-LIMIT`, wenn akut |
 
 Woran man Probleme erkennt: angezeigte FPS deutlich unter Quell-FPS oder steigende Drops → Pi überlastet (Substreams nutzen); steigende Verbindungsnummer → Stream bricht ab (Netz/NVR); `UNTERSPANNUNG` → Netzteil zu schwach (offizielles 27-W-Netzteil verwenden). Im Debug-Modus schreibt mpv außerdem Warnungen ins Log. Das Overlay ist auch per VNC sichtbar.

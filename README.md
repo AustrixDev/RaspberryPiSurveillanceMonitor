@@ -103,29 +103,43 @@ sudo nano /etc/surveillance-monitor.env
 | `CHANNELS` | `1 2 3 4` | Kanäle in der Reihenfolge oben-links, oben-rechts, unten-links, unten-rechts |
 | `STREAM` | `sub` | `sub` (empfohlen) oder `main` |
 | `CODEC` | `h264` | Präfix der Reolink-URL (`h264Preview_…` / `h265Preview_…`) |
+| `ASPECT` | `stretch` | Bilder mit anderem Seitenverhältnis (z. B. 4:3): `stretch` auf Kachel ziehen, `fill` beschneiden, `fit` mit schwarzen Rändern |
 | `HWDEC` | `no` | Hardware-Dekodierung: `no` für H.264 (Pi 5 hat dafür keinen Decoder), `drm` für H.265-Hauptstreams |
 | `SCREEN_W`, `SCREEN_H`, `SCREEN_RATE` | `1920`, `1080`, `60` | Ausgabemodus; die Kiosk-Sitzung setzt ihn beim Start per `xrandr` (Xorg würde sonst z. B. 4K@30 wählen) |
 
-Vorher die Streams vom Pi aus prüfen (Ausgabe z. B. `h264,640,360`):
+### Verfügbare Streams auslesen
+
+`surveillance-probe` fragt mit den Zugangsdaten aus der Konfiguration alle Kanäle und Streams des NVR ab und zeigt Codec, Auflösung, Bildrate und Profil:
 
 ```bash
-for ch in 01 02 03 04; do
-  ffprobe -rtsp_transport tcp -v error -select_streams v:0 \
-    -show_entries stream=codec_name,width,height -of csv=p=0 \
-    "rtsp://USER:PASS@NVR_IP:554/h264Preview_${ch}_sub"
-done
+sudo surveillance-probe          # Kanäle 1–8, Streams main/sub/ext
+sudo surveillance-probe 1 2      # nur bestimmte Kanäle
 ```
 
-Ausführlich zum Codec: Der Pfadname `h264Preview` ist bei Reolink nur ein Label; liefert er ein Bild, kann `CODEC=h264` bleiben.
+Beispielausgabe:
+
+```
+Kanal  Stream Pfad                   Codec  Auflösung    FPS   Profil
+1      main   h264Preview_01_main    h264   2560x1440    25    High
+1      sub    h264Preview_01_sub     h264   640x480      15    High
+1      ext    -                      keine Antwort
+```
+
+So wählst du die Einstellungen:
+- **Codec `h264`** dekodiert der Pi 5 nur in Software → `STREAM=sub` (Standard).
+- **Codec `hevc`** (H.265) kann der Pi 5 in Hardware → Hauptstreams mit `STREAM=main` und `HWDEC=drm` möglich.
+- Andere Seitenverhältnisse als 16:9 (z. B. `640x480`) regelt `ASPECT`.
+- Der Pfadname (`h264Preview`/`h265Preview`) ist bei Reolink nur ein Name; maßgeblich ist die Spalte *Codec*. Antwortet `h264Preview_…`, kann `CODEC=h264` bleiben.
 
 ## 7. Fernseher einrichten
 
-**Am Pi** (erledigt `install.sh` über `HDMI_MODE`): In `/boot/firmware/cmdline.txt` wird `video=HDMI-A-1:1920x1080@60D` angehängt.
-- legt Auflösung und Bildrate fest, statt sie bei jedem Start auszuhandeln
-- das `D` aktiviert den HDMI-Ausgang auch, wenn der Fernseher beim Booten aus oder auf einem anderen Eingang ist – ohne das bleibt das Bild später oft schwarz
-- `HDMI-A-1` ist die Buchse **HDMI 0**; bei Nutzung der anderen Buchse `HDMI-A-2` eintragen
+**Am Pi:** Standard ist **1080p (1920x1080@60)**, auch bei 4K-Fernsehern – der Fernseher skaliert, die Kacheln bleiben gleich scharf (Substreams haben ohnehin nur 640x360), der Pi hat weniger Last, und manche Fernseher nehmen 4K am jeweiligen Eingang gar nicht an (schwarzes Bild). `install.sh` setzt den Modus an drei Stellen:
 
-Bei einem 4K-Fernseher lieber trotzdem `1920x1080@60` ausgeben – der Fernseher skaliert, die Kacheln bleiben gleich scharf (Substreams haben ohnehin nur 640x360), und der Pi hat weniger Last.
+1. `/boot/firmware/cmdline.txt`: `video=HDMI-A-1:1920x1080@60D` für Konsole und Boot. Das `D` aktiviert den HDMI-Ausgang auch, wenn der Fernseher beim Booten aus ist. `HDMI-A-1` ist die Buchse **HDMI 0**.
+2. `/etc/X11/xorg.conf.d/10-surveillance-monitor.conf`: `PreferredMode 1920x1080` – Xorg ignoriert `video=` und würde sonst den bevorzugten Modus des Fernsehers wählen (z. B. 3840x2160@30).
+3. Die Kiosk-Sitzung setzt beim Start per `xrandr` zusätzlich `SCREEN_W`x`SCREEN_H`@`SCREEN_RATE` aus `/etc/surveillance-monitor.env`.
+
+Andere Auflösung: `sudo HDMI_MODE=1280x720@60 bash install.sh` und `SCREEN_W`/`SCREEN_H` in der Konfiguration passend setzen. Aktuellen Modus prüfen: `sudo DISPLAY=:0 XAUTHORITY=/home/kiosk/.Xauthority xrandr | grep '\*'`.
 
 **Am Fernseher:**
 1. **Bildformat** auf *Original*, *Just Scan*, *Bildschirmanpassung* oder *1:1 Pixel* stellen (je nach Hersteller), damit die Ränder nicht abgeschnitten werden (Overscan).
@@ -172,6 +186,7 @@ Alles per SSH als Admin-Benutzer:
 | Konfiguration ändern | `sudo nano /etc/surveillance-monitor.env`, danach `sudo systemctl restart lightdm` |
 | Streams neu verbinden | `sudo pkill -u kiosk mpv` (Neuverbindung nach 5 s) |
 | Log ansehen | `sudo tail -f /home/kiosk/.cache/surveillance-monitor.log` |
+| Streams/Codecs/Auflösungen auslesen | `sudo surveillance-probe` |
 | Projekt aktualisieren | `cd ~/RaspberryPiSurveillanceMonitor && git pull && sudo ./install.sh` |
 | System aktualisieren | `sudo apt update && sudo apt full-upgrade -y && sudo reboot` |
 | Anzeige kurz anhalten | `sudo systemctl stop lightdm` (starten mit `start`) |
@@ -214,6 +229,7 @@ id kiosk        # darf weder sudo noch adm enthalten
 sudo install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/surveillance-monitor
 sudo install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
 sudo install -o root -g root -m 755 bin/surveillance-vnc.sh /usr/local/bin/surveillance-vnc
+sudo install -o root -g root -m 755 bin/surveillance-probe.sh /usr/local/bin/surveillance-probe
 
 # 4. Konfiguration (root:kiosk 640 – lesbar für kiosk, nicht änderbar)
 sudo install -o root -g kiosk -m 640 config/surveillance-monitor.env.example /etc/surveillance-monitor.env
@@ -248,6 +264,15 @@ sudo systemctl reload ssh
 sudo cp /boot/firmware/cmdline.txt /boot/firmware/cmdline.txt.bak-surveillance
 sudo sed -i '1s/$/ video=HDMI-A-1:1920x1080@60D/' /boot/firmware/cmdline.txt
 
+# 9. 1080p auch als Standard für Xorg (ignoriert video= sonst)
+sudo mkdir -p /etc/X11/xorg.conf.d
+sudo tee /etc/X11/xorg.conf.d/10-surveillance-monitor.conf >/dev/null <<'EOF'
+Section "Monitor"
+    Identifier "HDMI-1"
+    Option "PreferredMode" "1920x1080"
+EndSection
+EOF
+
 sudo reboot
 ```
 
@@ -258,8 +283,8 @@ Empfohlen zusätzlich (nicht Teil von `install.sh`): SSH nur per Schlüssel erla
 ```bash
 sudo cp /etc/lightdm/lightdm.conf.bak-surveillance /etc/lightdm/lightdm.conf
 sudo cp /boot/firmware/cmdline.txt.bak-surveillance /boot/firmware/cmdline.txt
-sudo rm /usr/share/xsessions/surveillance-kiosk.desktop /etc/ssh/sshd_config.d/50-surveillance-monitor.conf
-sudo rm /usr/local/bin/surveillance-monitor /usr/local/bin/surveillance-session /etc/surveillance-monitor.env
+sudo rm /usr/share/xsessions/surveillance-kiosk.desktop /etc/ssh/sshd_config.d/50-surveillance-monitor.conf /etc/X11/xorg.conf.d/10-surveillance-monitor.conf
+sudo rm /usr/local/bin/surveillance-monitor /usr/local/bin/surveillance-session /usr/local/bin/surveillance-vnc /usr/local/bin/surveillance-probe /etc/surveillance-monitor.env
 sudo deluser --remove-home kiosk
 sudo reboot
 ```

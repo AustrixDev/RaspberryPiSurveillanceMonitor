@@ -37,6 +37,17 @@ RETRY_DELAY="${RETRY_DELAY:-5}"
 # bringt das Ausprobieren nur Fehlermeldungen (CUDA/Vulkan/VDPAU) -> Software.
 # Für H.265-Hauptstreams HWDEC=drm setzen.
 HWDEC="${HWDEC:-no}"
+# Bilder, deren Seitenverhältnis nicht zur Kachel passt (z. B. 4:3 in 16:9):
+#   stretch = auf Kachelgröße ziehen (alles sichtbar, leicht verzerrt)
+#   fill    = Kachel füllen, Rand wird beschnitten (unverzerrt)
+#   fit     = vollständig, unverzerrt, mit schwarzen Rändern
+ASPECT="${ASPECT:-stretch}"
+case "$ASPECT" in
+  stretch) ASPECT_OPTS=(--keepaspect=no) ;;
+  fill)    ASPECT_OPTS=(--panscan=1.0) ;;
+  fit)     ASPECT_OPTS=() ;;
+  *) log "WARNUNG: unbekanntes ASPECT='$ASPECT', verwende stretch"; ASPECT_OPTS=(--keepaspect=no) ;;
+esac
 
 read -r -a CH <<< "$CHANNELS"
 if [ "${#CH[@]}" -ne 4 ]; then
@@ -70,7 +81,7 @@ run_camera() {
     mpv --no-config \
         --title="Kamera $ch" \
         --geometry="${TILE_W}x${TILE_H}+${x}+${y}" \
-        --no-border --keepaspect-window=no \
+        --no-border --keepaspect-window=no "${ASPECT_OPTS[@]}" \
         --no-osc --osd-level=0 --no-input-default-bindings --cursor-autohide=always \
         --no-audio --profile=low-latency --cache=no --framedrop=vo \
         --hwdec="$HWDEC" \

@@ -47,6 +47,7 @@ echo "==> Skripte nach /usr/local/bin (root-eigen, nicht änderbar für $KIOSK_U
 install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/surveillance-monitor
 install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
 install -o root -g root -m 755 bin/surveillance-vnc.sh /usr/local/bin/surveillance-vnc
+install -o root -g root -m 755 bin/surveillance-probe.sh /usr/local/bin/surveillance-probe
 
 echo "==> Konfiguration $CONF"
 if [ ! -f "$CONF" ]; then
@@ -110,6 +111,25 @@ if [ "$HDMI_MODE" != "none" ] && [ -f "$CMDLINE" ]; then
   sed -i -E 's/ ?video=HDMI-A-1:[^ ]*//' "$CMDLINE"
   sed -i -E "1s/\$/ video=HDMI-A-1:${HDMI_MODE}D/" "$CMDLINE"
   echo "    $CMDLINE: video=HDMI-A-1:${HDMI_MODE}D (Original: $CMDLINE.bak-surveillance)"
+fi
+
+# Xorg ignoriert video= und wählt sonst den bevorzugten Modus des Fernsehers
+# (bei 4K-Geräten 3840x2160@30). PreferredMode macht 1080p zum Standard für X.
+XORG_MONITOR=/etc/X11/xorg.conf.d/10-surveillance-monitor.conf
+if [ "$HDMI_MODE" != "none" ]; then
+  mkdir -p /etc/X11/xorg.conf.d
+  cat > "$XORG_MONITOR" <<EOF
+# Angelegt von RaspberryPiSurveillanceMonitor/install.sh
+Section "Monitor"
+    Identifier "HDMI-1"
+    Option "PreferredMode" "${HDMI_MODE%@*}"
+EndSection
+Section "Monitor"
+    Identifier "HDMI-2"
+    Option "PreferredMode" "${HDMI_MODE%@*}"
+EndSection
+EOF
+  echo "    $XORG_MONITOR: PreferredMode ${HDMI_MODE%@*}"
 fi
 
 echo

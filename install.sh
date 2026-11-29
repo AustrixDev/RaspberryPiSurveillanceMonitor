@@ -81,6 +81,17 @@ set_seat_option autologin-user "$KIOSK_USER"
 set_seat_option autologin-session "$SESSION_NAME"
 set_seat_option autologin-user-timeout 0
 systemctl set-default graphical.target >/dev/null
+systemctl enable lightdm >/dev/null
+
+echo "==> Konsolen-Autologin entfernen"
+# raspi-config "Console Autologin" meldet den Admin-Benutzer auf tty1 an – am
+# Fernseher hätte jeder mit Tastatur eine Shell mit sudo-Rechten.
+GETTY_AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/autologin.conf
+if [ -f "$GETTY_AUTOLOGIN" ]; then
+  rm -f "$GETTY_AUTOLOGIN"
+  systemctl daemon-reload
+  echo "    $GETTY_AUTOLOGIN entfernt"
+fi
 
 echo "==> SSH aktivieren, Zugang für '$KIOSK_USER' sperren"
 mkdir -p /etc/ssh/sshd_config.d

@@ -33,6 +33,10 @@ CODEC="${CODEC:-h264}"            # Pfad-Präfix der Reolink-URL: h264 | h265
 SCREEN_W="${SCREEN_W:-1920}"
 SCREEN_H="${SCREEN_H:-1080}"
 RETRY_DELAY="${RETRY_DELAY:-5}"
+# Hardware-Dekodierung: Der Pi 5 kann nur H.265 (HEVC) in Hardware. Für H.264 (Substreams)
+# bringt das Ausprobieren nur Fehlermeldungen (CUDA/Vulkan/VDPAU) -> Software.
+# Für H.265-Hauptstreams HWDEC=drm setzen.
+HWDEC="${HWDEC:-no}"
 
 read -r -a CH <<< "$CHANNELS"
 if [ "${#CH[@]}" -ne 4 ]; then
@@ -69,7 +73,7 @@ run_camera() {
         --no-border --keepaspect-window=no \
         --no-osc --osd-level=0 --no-input-default-bindings --cursor-autohide=always \
         --no-audio --profile=low-latency --cache=no --framedrop=vo \
-        --hwdec=auto-safe \
+        --hwdec="$HWDEC" \
         --demuxer-lavf-o=rtsp_transport=tcp \
         --network-timeout=10 \
         --msg-level=all=error \

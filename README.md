@@ -103,7 +103,8 @@ sudo nano /etc/surveillance-monitor.env
 | `CHANNELS` | `1 2 3 4` | Kanäle in der Reihenfolge oben-links, oben-rechts, unten-links, unten-rechts |
 | `STREAM` | `sub` | `sub` (empfohlen) oder `main` |
 | `CODEC` | `h264` | Präfix der Reolink-URL (`h264Preview_…` / `h265Preview_…`) |
-| `SCREEN_W`, `SCREEN_H` | `1920`, `1080` | muss zur Auflösung aus `HDMI_MODE` passen |
+| `HWDEC` | `no` | Hardware-Dekodierung: `no` für H.264 (Pi 5 hat dafür keinen Decoder), `drm` für H.265-Hauptstreams |
+| `SCREEN_W`, `SCREEN_H`, `SCREEN_RATE` | `1920`, `1080`, `60` | Ausgabemodus; die Kiosk-Sitzung setzt ihn beim Start per `xrandr` (Xorg würde sonst z. B. 4K@30 wählen) |
 
 Vorher die Streams vom Pi aus prüfen (Ausgabe z. B. `h264,640,360`):
 
@@ -155,6 +156,7 @@ Häufige Probleme:
 | Symptom | Ursache / Lösung |
 |---|---|
 | Schwarzer Bildschirm, kein Mauszeiger | `systemctl status lightdm`, `sudo grep -E 'autologin' /etc/lightdm/lightdm.conf` |
+| `loginctl list-sessions` zeigt den Admin auf `seat0 tty1`, keine `kiosk`-Sitzung | Konsolen-Autologin aktiv, LightDM läuft nicht: `install.sh` erneut ausführen (entfernt `getty@tty1`-Autologin, aktiviert LightDM) und neu starten |
 | Schwarzer Bildschirm, Log meldet Fehler | Zugangsdaten/IP in `/etc/surveillance-monitor.env`, RTSP am NVR aktiv? |
 | Eine Kachel bleibt schwarz | Kamera/Kanal prüfen; das Log zeigt die Neuverbindungsversuche |
 | Bild abgeschnitten | Overscan am Fernseher abschalten (Schritt 7) |
@@ -232,6 +234,10 @@ sudo nano /etc/lightdm/lightdm.conf
 #   autologin-session=surveillance-kiosk
 #   autologin-user-timeout=0
 sudo systemctl set-default graphical.target
+sudo systemctl enable lightdm
+# Konsolen-Autologin des Admins auf tty1 entfernen (falls per raspi-config gesetzt)
+sudo rm -f /etc/systemd/system/getty@tty1.service.d/autologin.conf
+sudo systemctl daemon-reload
 
 # 7. SSH aktiv lassen, aber kiosk aussperren
 echo "DenyUsers kiosk" | sudo tee /etc/ssh/sshd_config.d/50-surveillance-monitor.conf

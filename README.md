@@ -176,6 +176,22 @@ Alles per SSH als Admin-Benutzer:
 
 Das Log wächst langsam (nur Verbindungsereignisse); bei Bedarf mit `sudo truncate -s 0 /home/kiosk/.cache/surveillance-monitor.log` leeren.
 
+### Fernansicht per VNC
+
+Zeigt das Bild der `kiosk`-Sitzung, also genau das, was der Fernseher zeigt. Der VNC-Server läuft nur bei Bedarf, lauscht nur auf `localhost` des Pi und ist ausschließlich über einen SSH-Tunnel erreichbar – es wird kein zusätzlicher Port geöffnet.
+
+1. Vom eigenen Rechner per SSH mit Tunnel anmelden:
+   ```bash
+   ssh -L 5900:localhost:5900 admin@cammonitor.local
+   ```
+2. In dieser SSH-Sitzung den VNC-Server starten:
+   ```bash
+   sudo surveillance-vnc             # nur ansehen
+   sudo surveillance-vnc --control   # Maus/Tastatur erlauben
+   ```
+   Das Skript ermittelt `DISPLAY` und `XAUTHORITY` aus der laufenden `kiosk`-Sitzung. Läuft keine, zeigt es stattdessen die vorhandenen Sitzungen und Prozesse von `kiosk` zur Fehlersuche.
+3. Im VNC-Viewer (z. B. TigerVNC, RealVNC Viewer) mit `localhost:5900` verbinden. Nach dem Trennen beendet sich der Server.
+
 ## 10. Manuelle Einrichtung (was install.sh tut)
 
 Zum Nachvollziehen oder für eine Einrichtung ohne Skript – alle Befehle als Admin-Benutzer per SSH im Repo-Verzeichnis:
@@ -183,7 +199,7 @@ Zum Nachvollziehen oder für eine Einrichtung ohne Skript – alle Befehle als A
 ```bash
 # 1. Pakete
 sudo apt update
-sudo apt install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter
+sudo apt install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc
 
 # 2. Kiosk-Benutzer: ohne Passwort, gesperrt, nur GPU-Gruppen, privates Home
 sudo adduser --disabled-password --gecos "Surveillance Monitor" kiosk
@@ -195,6 +211,7 @@ id kiosk        # darf weder sudo noch adm enthalten
 # 3. Skripte (gehören root, kiosk darf sie nur ausführen)
 sudo install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/surveillance-monitor
 sudo install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
+sudo install -o root -g root -m 755 bin/surveillance-vnc.sh /usr/local/bin/surveillance-vnc
 
 # 4. Konfiguration (root:kiosk 640 – lesbar für kiosk, nicht änderbar)
 sudo install -o root -g kiosk -m 640 config/surveillance-monitor.env.example /etc/surveillance-monitor.env

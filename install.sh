@@ -24,7 +24,7 @@ fi
 
 echo "==> Pakete installieren"
 apt-get update
-apt-get install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter
+apt-get install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc
 
 if [ "$KIOSK_USER" = "${SUDO_USER:-}" ] || [ "$KIOSK_USER" = root ]; then
   echo "Fehler: Der Kiosk-Benutzer muss ein anderer sein als der Admin-Benutzer." >&2
@@ -46,6 +46,7 @@ chmod 700 "/home/$KIOSK_USER"
 echo "==> Skripte nach /usr/local/bin (root-eigen, nicht änderbar für $KIOSK_USER)"
 install -o root -g root -m 755 bin/surveillance-monitor.sh /usr/local/bin/surveillance-monitor
 install -o root -g root -m 755 bin/surveillance-session.sh /usr/local/bin/surveillance-session
+install -o root -g root -m 755 bin/surveillance-vnc.sh /usr/local/bin/surveillance-vnc
 
 echo "==> Konfiguration $CONF"
 if [ ! -f "$CONF" ]; then
@@ -107,3 +108,4 @@ echo "  2. Neu starten:           sudo reboot"
 echo "Log: /home/$KIOSK_USER/.cache/surveillance-monitor.log  (lesen mit sudo)"
 echo "Der Admin-Benutzer meldet sich künftig nicht mehr automatisch am Desktop an;"
 echo "Verwaltung per SSH. Original-LightDM-Konfiguration: $LIGHTDM_CONF.bak-surveillance"
+echo "Fernansicht: ssh -L 5900:localhost:5900 <admin>@<pi>, dann sudo surveillance-vnc"

@@ -5,9 +5,22 @@
 set -uo pipefail
 
 CONFIG="${MONITOR_CONFIG:-/etc/surveillance-monitor.env}"
-if [ -f "$CONFIG" ]; then
+
+# Ohne Terminal (Autostart) von Anfang an in eine Logdatei schreiben, damit auch
+# Konfigurationsfehler dort landen.
+LOG_FILE="${LOG_FILE:-$HOME/.cache/surveillance-monitor.log}"
+if [ ! -t 1 ]; then
+  mkdir -p "$(dirname "$LOG_FILE")"
+  exec >>"$LOG_FILE" 2>&1
+fi
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
+
+if [ -r "$CONFIG" ]; then
   # shellcheck disable=SC1090
   . "$CONFIG"
+else
+  log "FEHLER: $CONFIG fehlt oder ist nicht lesbar für $(id -un)"
 fi
 
 : "${NVR_HOST:?NVR_HOST fehlt in $CONFIG}"
@@ -20,21 +33,12 @@ CODEC="${CODEC:-h264}"            # Pfad-Präfix der Reolink-URL: h264 | h265
 SCREEN_W="${SCREEN_W:-1920}"
 SCREEN_H="${SCREEN_H:-1080}"
 RETRY_DELAY="${RETRY_DELAY:-5}"
-LOG_FILE="${LOG_FILE:-$HOME/.cache/surveillance-monitor.log}"
 
 read -r -a CH <<< "$CHANNELS"
 if [ "${#CH[@]}" -ne 4 ]; then
-  echo "CHANNELS braucht genau 4 Kanäle (ist: '$CHANNELS')" >&2
+  log "FEHLER: CHANNELS braucht genau 4 Kanäle (ist: '$CHANNELS')"
   exit 1
 fi
-
-# Ohne Terminal (Autostart) in eine Logdatei schreiben.
-if [ ! -t 1 ]; then
-  mkdir -p "$(dirname "$LOG_FILE")"
-  exec >>"$LOG_FILE" 2>&1
-fi
-
-log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 
 # Sonderzeichen in Benutzer/Passwort (@ : / # ...) würden die URL zerbrechen.
 urlencode() {

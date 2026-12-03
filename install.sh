@@ -24,7 +24,8 @@ fi
 
 echo "==> Pakete installieren"
 apt-get update
-apt-get install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc fonts-dejavu-core
+apt-get install -y mpv ffmpeg xserver-xorg x11-xserver-utils unclutter x11vnc fonts-dejavu-core \
+  python3-fastapi python3-uvicorn xdotool v4l-utils
 
 if [ "$KIOSK_USER" = "${SUDO_USER:-}" ] || [ "$KIOSK_USER" = root ]; then
   echo "Fehler: Der Kiosk-Benutzer muss ein anderer sein als der Admin-Benutzer." >&2
@@ -50,6 +51,8 @@ install -o root -g root -m 755 bin/surveillance-vnc.sh /usr/local/bin/surveillan
 install -o root -g root -m 755 bin/surveillance-probe.sh /usr/local/bin/surveillance-probe
 install -o root -g root -m 755 bin/surveillance-debug.sh /usr/local/bin/surveillance-debug
 install -D -o root -g root -m 644 share/debug-overlay.lua /usr/local/share/surveillance-monitor/debug-overlay.lua
+install -o root -g root -m 755 bin/surveillance-api.sh /usr/local/bin/surveillance-api
+install -D -o root -g root -m 644 lib/surveillance_api.py /usr/local/lib/surveillance-monitor/surveillance_api.py
 
 echo "==> Konfiguration $CONF"
 if [ ! -f "$CONF" ]; then
@@ -59,6 +62,18 @@ else
   chown root:"$KIOSK_USER" "$CONF"
   chmod 640 "$CONF"
   echo "    existiert bereits, Inhalt bleibt unverändert."
+fi
+
+echo "==> REST-API"
+# Beim ersten Mal: API einschalten und zufälligen Token erzeugen (bestehende Werte bleiben).
+if ! grep -qE '^API_TOKEN=.+' "$CONF"; then
+  API_TOKEN_NEW="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+  sed -i -E '/^#?API_TOKEN=/d' "$CONF"
+  printf '\n# REST-API (von install.sh ergänzt)\nAPI_TOKEN=%s\n' "$API_TOKEN_NEW" >> "$CONF"
+  grep -qE '^API_ENABLED=' "$CONF" || echo "API_ENABLED=1" >> "$CONF"
+  echo "    Token erzeugt – anzeigen mit: sudo grep API_TOKEN $CONF"
+else
+  echo "    Token vorhanden, bleibt unverändert."
 fi
 
 echo "==> X11-Kiosk-Sitzung"
@@ -142,3 +157,4 @@ echo "Log: /home/$KIOSK_USER/.cache/surveillance-monitor.log  (lesen mit sudo)"
 echo "Der Admin-Benutzer meldet sich künftig nicht mehr automatisch am Desktop an;"
 echo "Verwaltung per SSH. Original-LightDM-Konfiguration: $LIGHTDM_CONF.bak-surveillance"
 echo "Fernansicht: ssh -L 5900:localhost:5900 <admin>@<pi>, dann sudo surveillance-vnc"
+echo "REST-API: http://<pi>:${API_PORT:-8080}/docs  (Token: sudo grep API_TOKEN $CONF)"

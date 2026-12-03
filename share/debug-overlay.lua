@@ -1,12 +1,14 @@
 -- Debug-Overlay für surveillance-monitor (mpv-Lua-Skript).
 -- Zeigt pro Kachel Stream-Werte (FPS, Bitrate, Auflösung, Codec, Drops) und – auf der
 -- Kachel mit system=yes – Pi-Auslastung (CPU, Temperatur, RAM, Netzwerk, Drosselung).
--- Aktiviert über DEBUG=1 in /etc/surveillance-monitor.env.
+-- Wird immer geladen: veröffentlicht Messwerte als user-data/surveillance für die
+-- REST-API und blendet das Overlay nur ein, wenn visible=yes (DEBUG=1) bzw. nach
+-- "script-message surveillance-debug yes|no" (von der API gesendet).
 
 local mp = require "mp"
 local options = require "mp.options"
 
-local opts = { system = false, label = "", interval = 1 }
+local opts = { visible = true, system = false, label = "", channel = "", attempt = 0, interval = 1 }
 options.read_options(opts, "debugoverlay")
 
 local ov = mp.create_osd_overlay("ass-events")
@@ -124,15 +126,18 @@ local function displayed_fps()
   return measured_fps
 end
 
-local function stream_lines()
+local function label()
+  if opts.label ~= "" then return opts.label end
+  return string.format("Kanal %s · Verbindung %s", opts.channel, opts.attempt)
+end
+
+local function stream_lines(fps)
   local codec = mp.get_property("current-tracks/video/codec") or "–"
   local w = mp.get_property_number("width")
   local h = mp.get_property_number("height")
-  local measured = displayed_fps()
-  local fps = mp.get_property_number("estimated-vf-fps") or measured
   local src = mp.get_property_number("container-fps")
   local lines = {
-    string.format("%s", opts.label),
+    label(),
     src and string.format("FPS %s / Quelle %s", fmt(fps, "%.1f"), fmt(src, "%.0f"))
         or string.format("FPS %s", fmt(fps, "%.1f")),
     string.format("%s  %s  %s kbit/s",
@@ -161,7 +166,21 @@ local function system_lines()
 end
 
 local function update()
-  local lines = stream_lines()
+  local fps = mp.get_property_number("estimated-vf-fps") or displayed_fps()
+
+  -- Messwerte für die REST-API (liest sie per IPC: get_property user-data/surveillance)
+  mp.set_property_native("user-data/surveillance", {
+    fps = fps,
+    channel = tonumber(opts.channel) or opts.channel,
+    attempt = tonumber(opts.attempt) or 0,
+    overlay = opts.visible,
+  })
+
+  if not opts.visible then
+    ov:remove()
+    return
+  end
+  local lines = stream_lines(fps)
   if opts.system then
     for _, l in ipairs(system_lines()) do lines[#lines + 1] = l end
   end
@@ -169,6 +188,12 @@ local function update()
     .. table.concat(lines, "\\N")
   ov:update()
 end
+
+-- Overlay zur Laufzeit schalten: script-message surveillance-debug yes|no
+mp.register_script_message("surveillance-debug", function(value)
+  opts.visible = (value == "yes" or value == "1" or value == "true")
+  update()
+end)
 
 mp.add_periodic_timer(opts.interval, update)
 update()

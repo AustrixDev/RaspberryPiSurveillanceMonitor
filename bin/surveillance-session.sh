@@ -28,6 +28,17 @@ if command -v unclutter >/dev/null 2>&1; then
   unclutter -idle 1 -root &     # Mauszeiger ausblenden
 fi
 
+# REST-API (optional, API_ENABLED=1): eigene Neustart-Schleife, unabhängig vom Monitor.
+if [ "${API_ENABLED:-0}" = 1 ] && [ -x /usr/local/bin/surveillance-api ]; then
+  (
+    while true; do
+      /usr/local/bin/surveillance-api
+      echo "$(date '+%F %T') REST-API beendet (Code $?), Neustart in 10 s"
+      sleep 10
+    done
+  ) &
+fi
+
 # Monitor in eigener Prozessgruppe starten; endet er (z. B. Konfigurationsfehler),
 # nach 10 s neu starten statt die Sitzung zu beenden.
 while true; do
